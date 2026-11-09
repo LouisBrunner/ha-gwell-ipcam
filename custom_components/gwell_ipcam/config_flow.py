@@ -129,7 +129,10 @@ class GwellIPCamFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             )
 
         return self.async_show_form(
-            step_id=step_id, data_schema=spec.schema, description_placeholders=spec.placeholders, errors=errors
+            step_id=step_id,
+            data_schema=spec.schema,  # ty: ignore[invalid-argument-type]
+            description_placeholders=spec.placeholders,
+            errors=errors,
         )
 
     async def async_step_user(self, user_input: dict | None = None) -> config_entries.ConfigFlowResult:  # noqa: ARG002
@@ -189,7 +192,7 @@ class GwellIPCamFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     def __show_discover_form(self) -> config_entries.ConfigFlowResult:
         return self.async_show_form(
             step_id="discover",
-            data_schema=vol.Schema(
+            data_schema=vol.Schema(  # ty: ignore[invalid-argument-type]
                 {
                     vol.Required(_CONF_DEVICE): selector.SelectSelector(
                         selector.SelectSelectorConfig(

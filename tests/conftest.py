@@ -1,8 +1,36 @@
 """Shared fixtures for gwell_ipcam tests."""
 
+import asyncio
+
 import pytest
 
-pytest_plugins = "pytest_homeassistant_custom_component"
+from custom_components.gwell_ipcam import api, rtsp
+from custom_components.gwell_ipcam.api import GwellIPCamClient
+
+from .camera import CAMERA_PORT, FakeCamera
+from .rtsp_camera import FakeRTSPCamera
+
+
+@pytest.fixture
+async def rtsp_camera(request: pytest.FixtureRequest, monkeypatch):
+    request.getfixturevalue("socket_enabled")
+    fake = await FakeRTSPCamera().start()
+    monkeypatch.setattr(rtsp, "RTSP_PORT", fake.port)
+    yield fake
+    await fake.stop()
+
+
+@pytest.fixture
+async def camera(monkeypatch) -> FakeCamera:
+    fake = FakeCamera()
+    monkeypatch.setattr(api, "socket", fake.socket_module)
+    monkeypatch.setattr(asyncio.get_running_loop(), "create_datagram_endpoint", fake.create_endpoint)
+    return fake
+
+
+@pytest.fixture
+def client(hass, camera) -> GwellIPCamClient:
+    return GwellIPCamClient(hass, host=camera.host, port=CAMERA_PORT, password_hash="888888", entry_id="e")
 
 
 @pytest.fixture(autouse=True)

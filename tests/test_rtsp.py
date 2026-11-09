@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import gc
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -82,122 +81,108 @@ async def test_cancel_and_wait_does_not_reraise_cancelled_error_for_an_already_c
     await asyncio.wait_for(sc.cancel_and_wait(task), timeout=1)
 
 
+@pytest.fixture
+def session() -> sc.RTSPSession:
+    return sc.RTSPSession("127.0.0.1", sc.CameraLinkStatus())
+
+
 @pytest.mark.asyncio
-async def test_a_failed_handshake_step_closes_the_writer_instead_of_leaking_the_socket():
+async def test_a_failed_handshake_step_closes_the_connection_instead_of_leaking_the_socket(rtsp_camera, session):
     """A failure partway through OPTIONS/DESCRIBE/SETUP/PLAY must not leave the TCP connection open and unreferenced."""
-    writer = MagicMock()
-    writer.wait_closed = AsyncMock()
-    session = sc.RTSPSession("192.0.2.10", sc.CameraLinkStatus())
-    with (
-        patch("asyncio.open_connection", AsyncMock(return_value=(MagicMock(), writer))),
-        patch.object(sc, "_simple_request", AsyncMock(side_effect=sc.RTSPError("boom"))),
-    ):
-        await session._RTSPSession__try_connect_once()
-    assert writer.close.called
-    assert not session.online
-
-
-class _HangingReader:
-    async def read(self, _n: int) -> bytes:
-        await asyncio.Future()
-        raise AssertionError("unreachable")  # pragma: no cover
+    rtsp_camera.fail_method = "SETUP"
+    await session.start()
+    try:
+        async with asyncio.timeout(2):
+            await rtsp_camera.disconnected.wait()
+        assert not session.online
+        assert isinstance(session.last_error, sc.RTSPError)
+        assert "SETUP failed" in str(session.last_error)
+    finally:
+        await session.stop()
 
 
 @pytest.mark.asyncio
-async def test_read_loop_raises_when_the_camera_goes_silent_without_closing_the_socket():
+async def test_the_session_goes_offline_when_the_camera_goes_silent_without_closing_the_socket(
+    rtsp_camera, session, monkeypatch
+):
     """A stalled-but-not-closed connection must not hang the reader forever, or `online` never flips to False."""
-    session = sc.RTSPSession("192.0.2.10", sc.CameraLinkStatus())
-    session._RTSPSession__reader = _HangingReader()
-    with (
-        patch.object(sc, "_IDLE_READ_TIMEOUT_S", 0.05),
-        pytest.raises(sc.RTSPError, match="no data received"),
-    ):
-        await session._RTSPSession__read_loop()
+    monkeypatch.setattr(sc, "_IDLE_READ_TIMEOUT_S", 0.05)
+    await session.start()
+    try:
+        assert session.online
+        await asyncio.wait_for(rtsp_camera.disconnected.wait(), timeout=2)
+        assert not session.online
+        assert isinstance(session.last_error, sc.RTSPError)
+        assert "no data received" in str(session.last_error)
+    finally:
+        await session.stop()
 
 
 @pytest.mark.asyncio
-async def test_disconnect_does_not_hang_after_the_read_loop_already_raised():
-    """`__disconnect()` cancels the same already-finished `__reader_task` `__supervise` just awaited -- mustn't hang."""
-    session = sc.RTSPSession("192.0.2.10", sc.CameraLinkStatus())
+async def test_stop_does_not_hang_after_the_read_loop_already_failed(rtsp_camera, session, monkeypatch):
+    monkeypatch.setattr(sc, "_IDLE_READ_TIMEOUT_S", 0.05)
+    await session.start()
+    await asyncio.wait_for(rtsp_camera.disconnected.wait(), timeout=2)
 
-    async def _already_failed() -> None:
-        msg = "no data received for 20s"
-        raise sc.RTSPError(msg)
+    await asyncio.wait_for(session.stop(), timeout=2)
 
-    reader_task = asyncio.ensure_future(_already_failed())
-    with pytest.raises(sc.RTSPError, match="no data received"):
-        await reader_task  # mirrors __supervise's `try: await self.__reader_task except ...`
-    session._RTSPSession__reader_task = reader_task
 
-    writer = MagicMock()
-    writer.wait_closed = AsyncMock()
-    session._RTSPSession__writer = writer
+async def _crash_the_supervisor(rtsp_camera, session, monkeypatch):
+    """Drop the camera, then make the reconnect attempt hit a non-network error, as a coding mistake would."""
+    monkeypatch.setattr(sc, "_INITIAL_RECONNECT_INTERVAL_S", 0.01)
+    rtsp_camera.hang_up_after_play = True
+    attempted = asyncio.Event()
 
-    await asyncio.wait_for(session._RTSPSession__disconnect(), timeout=2)
+    async def _boom(*_args: object, **_kwargs: object) -> None:
+        attempted.set()
+        msg = "not a network error at all"
+        raise TypeError(msg)
+
+    await session.start()
+    with patch("asyncio.open_connection", _boom):
+        await asyncio.wait_for(attempted.wait(), timeout=2)
+        await asyncio.sleep(0.01)
+    session.restart_supervisor_if_dead()
 
 
 @pytest.mark.asyncio
-async def test_supervise_does_not_swallow_an_unanticipated_bug():
+async def test_a_non_network_error_in_the_reconnect_loop_is_reported_not_swallowed(
+    rtsp_camera, session, monkeypatch, caplog
+):
     """A real coding mistake (e.g. a typo) must crash loudly, not get absorbed as routine retry noise."""
-    session = sc.RTSPSession("192.0.2.10", sc.CameraLinkStatus())
-    session._RTSPSession__online = False
-
-    async def _boom() -> None:
-        msg = "not a network error at all"
-        raise TypeError(msg)
-
-    with patch.object(session, "_RTSPSession__try_connect_once", _boom):
-        task = asyncio.ensure_future(session._RTSPSession__supervise())
-        await asyncio.sleep(0.05)
-        assert task.done()
-        assert isinstance(task.exception(), TypeError)
+    try:
+        await _crash_the_supervisor(rtsp_camera, session, monkeypatch)
+        assert "died unexpectedly" in caplog.text
+        assert "not a network error at all" in caplog.text
+    finally:
+        await session.stop()
 
 
 @pytest.mark.asyncio
-async def test_restart_supervisor_if_dead_is_a_noop_while_the_loop_is_still_running():
-    session = sc.RTSPSession("192.0.2.10", sc.CameraLinkStatus())
-    session._RTSPSession__online = False
-
-    async def _stall() -> None:
-        await asyncio.Future()
-
-    with patch.object(session, "_RTSPSession__try_connect_once", _stall):
-        task = asyncio.ensure_future(session._RTSPSession__supervise())
-        session._RTSPSession__supervisor_task = task
-        await asyncio.sleep(0.05)
-
+async def test_restart_supervisor_if_dead_is_a_noop_while_the_loop_is_still_running(rtsp_camera, session, caplog):
+    await session.start()
+    try:
         session.restart_supervisor_if_dead()
-        assert session._RTSPSession__supervisor_task is task
+        await asyncio.sleep(0.05)
 
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        assert session.online
+        assert rtsp_camera.connections == 1
+        assert "died unexpectedly" not in caplog.text
+    finally:
+        await session.stop()
 
 
 @pytest.mark.asyncio
-async def test_restart_supervisor_if_dead_recreates_a_crashed_loop():
+async def test_restart_supervisor_if_dead_recreates_a_crashed_loop(rtsp_camera, session, monkeypatch):
     """The coordinator calls this every poll cycle; a crashed loop must come back, not stay dead forever."""
-    session = sc.RTSPSession("192.0.2.10", sc.CameraLinkStatus())
-    session._RTSPSession__online = False
+    try:
+        await _crash_the_supervisor(rtsp_camera, session, monkeypatch)
+        rtsp_camera.hang_up_after_play = False
+        rtsp_camera.played.clear()
+        await asyncio.wait_for(rtsp_camera.played.wait(), timeout=2)
+        await asyncio.sleep(0.05)
 
-    async def _boom() -> None:
-        msg = "not a network error at all"
-        raise TypeError(msg)
-
-    dead_task = asyncio.ensure_future(_boom())
-    with contextlib.suppress(TypeError):
-        await dead_task
-    session._RTSPSession__supervisor_task = dead_task
-
-    async def _stall() -> None:
-        await asyncio.Future()
-
-    with patch.object(session, "_RTSPSession__try_connect_once", _stall):
-        session.restart_supervisor_if_dead()
-        new_task = session._RTSPSession__supervisor_task
-        assert new_task is not dead_task
-        assert not new_task.done()
-
-        new_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await new_task
+        assert session.online
+        assert rtsp_camera.connections == 2
+    finally:
+        await session.stop()

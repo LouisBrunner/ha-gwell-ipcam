@@ -2,30 +2,34 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.gwell_ipcam.api import Recording
+from custom_components.gwell_ipcam.api import CameraIdentity, GwellIPCamClient, Recording
+from custom_components.gwell_ipcam.const import DOMAIN
+from custom_components.gwell_ipcam.coordinator import GwellIPCamCoordinator, GwellIPCamRecordingsCoordinator
+from custom_components.gwell_ipcam.data import GwellIPCamData
 from custom_components.gwell_ipcam.motion_events import EVENT_MOTION_DETECTED, async_handle_recordings_update
-
-
-@dataclass
-class _FakeRuntimeData:
-    recordings_coordinator: object
-    known_recording_ids: set[str] = field(default_factory=set)
-    recordings_since: datetime | None = None
 
 
 def _recording(recording_id: str, *, tag: str, started_at: datetime) -> Recording:
     return Recording(recording_id=recording_id, started_at=started_at, duration=timedelta(seconds=30), tag=tag)
 
 
-def _entry(recordings: list[Recording], **runtime_kwargs: object) -> object:
-    runtime_data = _FakeRuntimeData(recordings_coordinator=SimpleNamespace(data=recordings), **runtime_kwargs)
-    return SimpleNamespace(entry_id="e", runtime_data=runtime_data)
+def _entry(recordings: list[Recording]) -> MockConfigEntry:
+    recordings_coordinator = create_autospec(GwellIPCamRecordingsCoordinator, instance=True)
+    recordings_coordinator.data = recordings
+    entry = MockConfigEntry(domain=DOMAIN, entry_id="e")
+    entry.runtime_data = GwellIPCamData(
+        client=create_autospec(GwellIPCamClient, instance=True),
+        identity=CameraIdentity(contact_id="9999999", name="IPCam-9999999", model="m", firmware_version="1"),
+        coordinator=create_autospec(GwellIPCamCoordinator, instance=True),
+        recordings_coordinator=recordings_coordinator,
+    )
+    return entry
 
 
 async def test_alarm_triggered_recording_fires_the_event(hass):
