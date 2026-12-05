@@ -9,9 +9,9 @@ dependencies = ["av"]
 [dependency-groups]
 dev = [
   "pytest-homeassistant==2026.11.1",
-  "ruff==0.16.8",
-  "tombi==1.5.5",
-  "ty==0.0.82",
+  "ruff==0.17.6",
+  "tombi==1.11.3",
+  "ty==0.0.112",
 ]
 hass = ["homeassistant==2026.11.1"]
 
