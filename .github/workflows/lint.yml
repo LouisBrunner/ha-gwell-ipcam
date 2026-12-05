@@ -74,7 +74,7 @@ jobs:
           just-version: "1.58.0"
 
       - name: Set up Biome
-        uses: biomejs/setup-biome@v2.7.1
+        uses: biomejs/setup-biome@v2.8.0
         with:
           version: 2.5.0
 
