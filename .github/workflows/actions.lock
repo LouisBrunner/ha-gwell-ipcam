@@ -6,7 +6,7 @@ workflows:
     '.github/workflows/lint.yml':
         - 'actions/checkout@v7.0.1'
         - 'astral-sh/setup-uv@v10.4.0'
-        - 'biomejs/setup-biome@v2.7.1'
+        - 'biomejs/setup-biome@v2.8.0'
         - 'extractions/setup-just@v4.0.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
@@ -26,9 +26,9 @@ dependencies:
         commit: 'sha1-1db35dd8eee11c5894872e0b383ae6c406cf738d'
         owner_id: 115962839
         repo_id: 846733598
-    'biomejs/setup-biome@v2.7.1':
-        ref: 'v2.7.1'
-        commit: 'sha1-4c91541eaada48f67d7dbd7833600ce162b68f51'
+    'biomejs/setup-biome@v2.8.0':
+        ref: 'v2.8.0'
+        commit: 'sha1-77af1e9ce0cc32955e83b0c3e30c28ae3b81cab7'
         owner_id: 140182603
         repo_id: 693772387
     'extractions/setup-crate@0551596312d4008a6dfbc4d3c38fa20eaef46d2d':
