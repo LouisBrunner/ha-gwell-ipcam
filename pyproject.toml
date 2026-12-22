@@ -8,12 +8,12 @@ dependencies = ["av"]
 
 [dependency-groups]
 dev = [
-  "pytest-homeassistant==2026.11.1",
+  "pytest-homeassistant==2026.12.3",
   "ruff==0.17.7",
   "tombi==1.12.0",
   "ty==0.0.82",
 ]
-hass = ["homeassistant==2026.11.1"]
+hass = ["homeassistant==2026.12.3"]
 
 [tool.pytest.ini_options]
 addopts = "-p no:respx"
@@ -69,6 +69,7 @@ packages = ["custom_components"]
 package = false
 index-strategy = "unsafe-best-match"
 preview-features = ["index-exclude-newer"]
+exclude-dependencies = ["orjson"]
 
 [[tool.uv.index]]
 name = "pypi"
