@@ -11,7 +11,7 @@ dev = [
   "pytest-homeassistant==2026.12.3",
   "ruff==0.17.7",
   "tombi==1.12.0",
-  "ty==0.0.82",
+  "ty==1.5.0",
 ]
 hass = ["homeassistant==2026.12.3"]
 
